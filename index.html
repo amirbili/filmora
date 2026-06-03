@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CineTrack Pro - OMDb Smart Edition</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<style>
+:root{
+  --bg:#0a0a0a;
+  --bg2:#141414;
+  --bg3:#1f1f1f;
+  --border:rgba(255,255,255,0.08);
+  --text:#fff;
+  --text2:#aaa;
+  --accent:#7c3aed;
+  --radius:10px;
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Vazirmatn',sans-serif;background:var(--bg);color:var(--text)}
+
+header{
+  position:sticky;top:0;
+  background:var(--bg2);
+  padding:12px;
+  display:flex;
+  gap:10px;
+  align-items:center;
+  border-bottom:1px solid var(--border);
+  flex-wrap:wrap;
+}
+
+.logo{font-weight:800;color:var(--accent)}
+
+.controls{
+  display:flex;
+  gap:8px;
+  flex:1;
+  align-items:center;
+  flex-wrap:wrap;
+}
+
+input,select{
+  padding:8px;
+  border-radius:8px;
+  border:1px solid var(--border);
+  background:var(--bg3);
+  color:#fff;
+}
+
+button{
+  padding:8px 10px;
+  border:none;
+  border-radius:8px;
+  cursor:pointer;
+  background:var(--accent);
+  color:white;
+}
+
+.grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(160px,1fr));
+  gap:10px;
+  padding:12px;
+}
+
+.card{
+  background:var(--bg2);
+  border-radius:10px;
+  overflow:hidden;
+  border:1px solid var(--border);
+}
+
+.card img{
+  width:100%;
+  aspect-ratio:2/3;
+  object-fit:cover;
+  background:#222;
+}
+
+.card-body{padding:8px}
+.title{font-weight:600;font-size:13px}
+.meta{font-size:11px;color:var(--text2)}
+.badge{font-size:10px;color:#aaa}
+</style>
+</head>
+
+<body>
+
+<header>
+  <div class="logo">CINETRACK PRO</div>
+
+  <div class="controls">
+    <input id="search" placeholder="جستجو..." oninput="render()" />
+
+    <select id="genreFilter" onchange="render()">
+      <option value="">همه ژانرها</option>
+    </select>
+
+    <button onclick="suggestByGenre()">🎲 پیشنهاد</button>
+  </div>
+</header>
+
+<div class="grid" id="grid"></div>
+
+<script>
+
+const OMDB_API_KEY = "4b0254f3";
+
+let db = JSON.parse(localStorage.getItem("cinetrack_pro")) || {items:[],nextId:1};
+
+function save(){
+  localStorage.setItem("cinetrack_pro",JSON.stringify(db));
+}
+
+// Populate genre dropdown dynamically
+function updateGenres(){
+  const genres = new Set();
+  db.items.forEach(i=>{
+    if(i.genre){
+      i.genre.split(",").forEach(g=>genres.add(g.trim()));
+    }
+  });
+
+  const sel = document.getElementById("genreFilter");
+  const current = sel.value;
+
+  sel.innerHTML = `<option value="">همه ژانرها</option>` +
+    [...genres].map(g=>`<option value="${g}">${g}</option>`).join("");
+
+  sel.value = current;
+}
+
+async function fetchOMDb(id,name){
+  try{
+    const res = await fetch(`https://www.omdbapi.com/?apikey=${OMDB_API_KEY}&t=${encodeURIComponent(name)}&plot=full`);
+    const data = await res.json();
+
+    if(data.Response==="True"){
+      const i = db.items.findIndex(x=>x.id===id);
+      if(i!==-1){
+        db.items[i].poster = data.Poster!=="N/A"?data.Poster:"";
+        db.items[i].rating = data.imdbRating;
+        db.items[i].genre = data.Genre;
+        db.items[i].plot = data.Plot;
+        save();
+        updateGenres();
+        render();
+      }
+    }
+  }catch(e){
+    console.log(e);
+  }
+}
+
+// Suggest movies based on genre
+async function suggestByGenre(){
+  const genre = document.getElementById("genreFilter").value;
+
+  const seeds = ["love","star","dark","man","king","war","life","day","night"];
+  const query = seeds[Math.floor(Math.random()*seeds.length)];
+
+  const res = await fetch(`https://www.omdbapi.com/?apikey=${OMDB_API_KEY}&s=${query}`);
+  const data = await res.json();
+
+  if(data.Response!=="True") return;
+
+  const details = await Promise.all(
+    data.Search.slice(0,5).map(async m=>{
+      const r = await fetch(`https://www.omdbapi.com/?apikey=${OMDB_API_KEY}&i=${m.imdbID}&plot=full`);
+      return r.json();
+    })
+  );
+
+  const filtered = details.filter(d=>{
+    if(!genre) return true;
+    return d.Genre && d.Genre.includes(genre);
+  });
+
+  db.items.push(...filtered.map(d=>({
+    id: db.nextId++,
+    name:d.Title,
+    poster:d.Poster,
+    rating:d.imdbRating,
+    genre:d.Genre,
+    plot:d.Plot
+  })));
+
+  save();
+  updateGenres();
+  render();
+}
+
+function addTestMovie(){
+  const name = prompt("نام فیلم:");
+  if(!name) return;
+
+  db.items.push({
+    id:db.nextId++,
+    name,
+    poster:"",
+    rating:"",
+    genre:"",
+    plot:""
+  });
+
+  save();
+  fetchOMDb(db.nextId-1,name);
+  render();
+}
+
+function render(){
+  const q = document.getElementById("search").value.toLowerCase();
+  const genre = document.getElementById("genreFilter").value;
+
+  const grid = document.getElementById("grid");
+  grid.innerHTML="";
+
+  db.items
+    .filter(i=>i.name.toLowerCase().includes(q))
+    .filter(i=>!genre || (i.genre && i.genre.includes(genre)))
+    .forEach(i=>{
+
+      grid.innerHTML += `
+        <div class="card">
+          <img src="${i.poster||''}">
+          <div class="card-body">
+            <div class="title">${i.name}</div>
+            <div class="meta">⭐ ${i.rating||"--"}</div>
+            <div class="meta">${i.genre||""}</div>
+          </div>
+        </div>
+      `;
+    });
+}
+
+// init
+render();
+updateGenres();
+
+</script>
+
+</body>
+</html>
